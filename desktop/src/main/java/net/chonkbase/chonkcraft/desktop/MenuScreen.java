@@ -314,10 +314,18 @@ final class MenuScreen extends JPanel {
         repaint();
     }
 
+    /** What the Sound Options page changes, or null when it is not offered. */
+    private SoundOptions sound;
+
+    /** Offers the Sound Options page on the main menu, from the next time it is built. */
+    void offerSoundOptions(SoundOptions options) {
+        this.sound = options;
+    }
+
     /** Builds the opening page. */
     void showMainMenu(GameData data, java.util.List<java.nio.file.Path> maps) {
         List<Entry> page = new ArrayList<>();
-        if (!data.campaigns().isEmpty()) {
+        if (data != null && !data.campaigns().isEmpty()) {
             page.add(new Entry("Campaign Game", "c", () -> showCampaigns(data, maps)));
         }
         if (!maps.isEmpty()) {
@@ -331,8 +339,57 @@ final class MenuScreen extends JPanel {
         if (!maps.isEmpty()) {
             page.add(new Entry("Multi Player Game", "m", () -> showMultiplayer(data, maps)));
         }
+        if (sound != null) {
+            page.add(new Entry("Sound Options", "o", () -> showSoundOptions(data, maps)));
+        }
         page.add(new Entry("Exit Program", "x", () -> System.exit(0)));
         show("", page);
+    }
+
+    /**
+     * The Sound Options page: both volumes and both mute switches.
+     *
+     * <p>Rows in the style of the Custom Scenario page rather than sliders,
+     * because every page here is a column of buttons and a press is the only
+     * input a row takes. A volume row steps up by ten per cent, which is the
+     * slider's own resolution ({@code SoundServer.clamp}), and from 100% goes
+     * round to 0%; a mute row switches between On and Off. Each change is
+     * heard at once on the menu theme and saved as it is made, through
+     * {@link SoundOptions}.
+     *
+     * <p>The page is this fork's own addition, not a screen read from the
+     * original, and its layout and wording are our choice.
+     */
+    private void showSoundOptions(GameData data, java.util.List<java.nio.file.Path> maps) {
+        List<Entry> page = new ArrayList<>();
+        page.add(new Entry("Music Volume: " + percent(sound.musicVolume()), "m", () -> {
+            sound.setMusicVolume(nextVolume(sound.musicVolume()));
+            showSoundOptions(data, maps);
+        }));
+        page.add(new Entry("Effects Volume: " + percent(sound.effectVolume()), "e", () -> {
+            sound.setEffectVolume(nextVolume(sound.effectVolume()));
+            showSoundOptions(data, maps);
+        }));
+        page.add(new Entry("Music: " + (sound.musicMuted() ? "Off" : "On"), "u", () -> {
+            sound.setMusicMuted(!sound.musicMuted());
+            showSoundOptions(data, maps);
+        }));
+        page.add(new Entry("Effects: " + (sound.effectsMuted() ? "Off" : "On"), "f", () -> {
+            sound.setEffectsMuted(!sound.effectsMuted());
+            showSoundOptions(data, maps);
+        }));
+        page.add(new Entry("Previous Menu", "escape", () -> showMainMenu(data, maps)));
+        show("Sound Options", page);
+    }
+
+    private static String percent(float volume) {
+        return Math.round(volume * 100f) + "%";
+    }
+
+    /** Up a tenth, and from full round to nothing. */
+    private static float nextVolume(float volume) {
+        int tenths = Math.round(volume * 10f) + 1;
+        return tenths > 10 ? 0f : tenths / 10f;
     }
 
     /** Opens the map page directly, for rendering checks. */
@@ -476,13 +533,16 @@ final class MenuScreen extends JPanel {
      * pressing Start straight away launches exactly that.
      *
      * <p>This departs from retail in what it offers. The retail Custom
-     * Scenario screen also chooses the starting units, the game type and the
-     * tileset, and lays its choices out as drop-down lists beside the map
-     * description rather than as a column of buttons. This page offers race,
-     * opponents and resources only; a game started from it differs from one
-     * the retail screen could start only in those three settings, each of
-     * which {@link Player#forCustomScenario} documents, and which slots retail
-     * picks for a given opponent count has not been read from the binary.
+     * Scenario screen also chooses the game type, and lays its choices out
+     * as drop-down lists beside the map description rather than as a column
+     * of buttons. This page offers race, opponents, resources, starting units
+     * and tileset. The first three are documented on
+     * {@link Player#forCustomScenario}, the units on
+     * {@link CustomScenario.StartingUnits} and the tileset on
+     * {@link CustomScenario#applyTo}; which slots retail picks for a given
+     * opponent count, where retail puts a lone starting worker and how
+     * retail redraws a map in another tileset have not been read from the
+     * binary.
      *
      * @param first the first row of the map page the player came from, so
      *              Previous Menu returns to that page and not the first
@@ -505,6 +565,12 @@ final class MenuScreen extends JPanel {
         page.add(new Entry("Resources: " + resourcesCaption(scenario.resources()), "e",
                 () -> showScenario(data, maps, first, map, source,
                         scenario.withResources(nextResources(scenario.resources())))));
+        page.add(new Entry("Units: " + unitsCaption(scenario.units(), localRace(source, scenario)),
+                "u", () -> showScenario(data, maps, first, map, source,
+                        scenario.withUnits(nextUnits(scenario.units())))));
+        page.add(new Entry("Tileset: " + tilesetCaption(scenario.tileset()), "t",
+                () -> showScenario(data, maps, first, map, source,
+                        scenario.withTileset(nextTileset(scenario.tileset())))));
         page.add(new Entry("Start Game", "s", () -> launch(Launch.skirmish(map, scenario))));
         page.add(new Entry("Previous Menu", "escape", () -> showMapPage(data, maps, first)));
         show("Custom Scenario", page);
@@ -540,6 +606,63 @@ final class MenuScreen extends JPanel {
             case MEDIUM -> "Medium";
             case HIGH -> "High";
         };
+    }
+
+    /**
+     * The worker a one-worker start gives the player, by name.
+     *
+     * <p>Named for the race the player will actually have, so an orc player
+     * reads "One Peon Only" rather than being promised a peasant.
+     */
+    private static String unitsCaption(CustomScenario.StartingUnits units, PudMap.Race race) {
+        return switch (units) {
+            case MAP_DEFAULT -> "Map Default";
+            case ONE_WORKER -> race == PudMap.Race.ORC ? "One Peon Only" : "One Peasant Only";
+        };
+    }
+
+    /** Map Default, one worker, and round again. */
+    private static CustomScenario.StartingUnits nextUnits(CustomScenario.StartingUnits units) {
+        CustomScenario.StartingUnits[] all = CustomScenario.StartingUnits.values();
+        return all[(units.ordinal() + 1) % all.length];
+    }
+
+    /** The race the player's slot will have: the chosen one, else the map's. */
+    private static PudMap.Race localRace(PudMap source, CustomScenario scenario) {
+        if (scenario.race() != null) {
+            return scenario.race();
+        }
+        if (source != null) {
+            for (int i = 0; i < PudMap.PLAYER_MAX; i++) {
+                if (source.players()[i] == PudMap.PlayerType.PERSON) {
+                    return source.races()[i];
+                }
+            }
+        }
+        return PudMap.Race.HUMAN;
+    }
+
+    private static String tilesetCaption(PudMap.Tileset tileset) {
+        if (tileset == null) {
+            return "Map Default";
+        }
+        return switch (tileset) {
+            case FOREST -> "Forest";
+            case WINTER -> "Winter";
+            case WASTELAND -> "Wasteland";
+            case SWAMP -> "Swamp";
+        };
+    }
+
+    /** Map Default, Forest, Winter, Wasteland, Swamp, and round again. */
+    private static PudMap.Tileset nextTileset(PudMap.Tileset tileset) {
+        List<PudMap.Tileset> order = List.of(PudMap.Tileset.FOREST, PudMap.Tileset.WINTER,
+                PudMap.Tileset.WASTELAND, PudMap.Tileset.SWAMP);
+        if (tileset == null) {
+            return order.getFirst();
+        }
+        int next = order.indexOf(tileset) + 1;
+        return next < order.size() ? order.get(next) : null;
     }
 
     /** Map Default, Low, Medium, High, and round again. */

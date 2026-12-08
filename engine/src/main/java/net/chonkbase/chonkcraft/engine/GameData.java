@@ -1360,37 +1360,170 @@ public final class GameData {
     }
 
     public int populate(World world, PudMap source) {
-        UnitTypeCatalog roster = unitTypes();
+        return populateAsMapSays(world, source, unitTypes().types()::get);
+    }
+
+    private static int populateAsMapSays(World world, PudMap source,
+            java.util.function.Function<String, UnitType> roster) {
         int placed = 0;
         for (PudMap.PudUnit entry : source.units()) {
             if (net.chonkbase.chonkcraft.data.map.PudUnitTypes.isStartLocation(entry.type())) {
                 continue;
             }
-            UnitType type = world.registeredUnitType(entry.typeName());
-            if (type == null) {
-                type = roster.types().get(entry.typeName());
+            if (place(world, roster, entry) != null) {
+                placed++;
             }
-            if (type == null) {
-                continue;
-            }
-            // Beside the asked-for square when that square will not take it,
-            // which is what CclCreateUnit does with every unit a map places.
-            // Placing regardless put an oil platform on top of an oil tanker
-            // on the second demo map and moved every ship the map placed
-            // after it; skipping instead -- which is what this did when
-            // createUnit answered null -- loses the unit altogether, so a map
-            // that puts two things on one square keeps both upstream and one
-            // here.
-            net.chonkbase.chonkcraft.engine.unit.Unit made =
-                    world.createUnitForMap(type, entry.player(), entry.x(), entry.y());
-            if (made == null) {
-                continue;
-            }
-            placed++;
-
-            applyPudPlacementMetadata(world, made, entry);
         }
         return placed;
+    }
+
+    /**
+     * Places a map's units as a Custom Scenario asks.
+     *
+     * <p>A scenario that keeps the map's units -- every map-default one
+     * included -- is exactly {@link #populate(World, PudMap)}. One that asks
+     * for {@link CustomScenario.StartingUnits#ONE_WORKER} places everything
+     * the map places except what belongs to an active slot, then gives each
+     * active slot, in slot order, one worker of its race on the square
+     * nearest its start location that a worker can stand on. The player
+     * table must already be the scenario's, because "active" and "race" are
+     * read from the world's players and not from the map.
+     *
+     * <p>A slot whose map has no start location for it gets its worker where
+     * the first unit the map placed for it stood, and a slot that had neither
+     * gets nothing, as it had nothing before. Both fallbacks are this fork's
+     * own choice.
+     *
+     * @return how many units were placed, the workers included
+     */
+    public int populate(World world, PudMap source, CustomScenario scenario) {
+        return populate(world, source, scenario, ident -> unitTypes().types().get(ident));
+    }
+
+    /**
+     * {@link #populate(World, PudMap, CustomScenario)} over a stated roster.
+     *
+     * @param roster the unit types to fall back on for a type the world has
+     *               not registered
+     */
+    static int populate(World world, PudMap source, CustomScenario scenario,
+            java.util.function.Function<String, UnitType> roster) {
+        if (scenario == null || scenario.units() == CustomScenario.StartingUnits.MAP_DEFAULT) {
+            return populateAsMapSays(world, source, roster);
+        }
+        int[][] spots = new int[Player.MAX][];
+        for (int slot = 0; slot < Player.MAX; slot++) {
+            spots[slot] = activeSlot(world, slot) ? source.startLocation(slot) : null;
+        }
+        int placed = 0;
+        for (PudMap.PudUnit entry : source.units()) {
+            if (net.chonkbase.chonkcraft.data.map.PudUnitTypes.isStartLocation(entry.type())) {
+                continue;
+            }
+            int owner = entry.player();
+            if (activeSlot(world, owner) && !isOwnerlessMapPiece(entry.typeName())) {
+                if (spots[owner] == null) {
+                    spots[owner] = new int[] {entry.x(), entry.y()};
+                }
+                continue;
+            }
+            if (place(world, roster, entry) != null) {
+                placed++;
+            }
+        }
+        // After everything else, so the search for a free square sees the
+        // gold mine a map puts beside a start location and steps round it.
+        for (int slot = 0; slot < Player.MAX; slot++) {
+            if (spots[slot] == null) {
+                continue;
+            }
+            String ident = world.player(slot).race() == PudMap.Race.ORC
+                    ? "unit-peon" : "unit-peasant";
+            UnitType worker = world.registeredUnitType(ident);
+            if (worker == null) {
+                worker = roster.apply(ident);
+            }
+            int[] square = nearestStandable(world, spots[slot][0], spots[slot][1]);
+            if (worker != null && square != null
+                    && world.createUnitForMap(worker, slot, square[0], square[1]) != null) {
+                placed++;
+            }
+        }
+        return placed;
+    }
+
+    private static boolean activeSlot(World world, int slot) {
+        Player player = slot >= 0 && slot < Player.MAX ? world.player(slot) : null;
+        return player != null && player.isActive();
+    }
+
+    /**
+     * Map pieces that belong to nobody's army even when a slot owns them.
+     *
+     * <p>A one-worker start removes a slot's own units and buildings; a gold
+     * mine, an oil patch, a critter or a circle of power filed under that slot
+     * is part of the map rather than of the slot's base, and removing it would
+     * leave the worker with nothing to mine.
+     */
+    private static boolean isOwnerlessMapPiece(String ident) {
+        return switch (ident) {
+            case "unit-gold-mine", "unit-oil-patch", "unit-critter", "unit-circle-of-power",
+                    "unit-dark-portal", "unit-runestone" -> true;
+            default -> false;
+        };
+    }
+
+    /**
+     * The square nearest a spot that a worker can stand on, or null.
+     *
+     * <p>Searched in rings outwards from the spot, each ring top row first and
+     * left to right, so the answer is the same on every machine. Sixteen rings
+     * is more than any start location on a shipped map needs.
+     */
+    private static int[] nearestStandable(World world, int x, int y) {
+        net.chonkbase.chonkcraft.engine.map.GameMap map = world.map();
+        for (int ring = 0; ring <= 16; ring++) {
+            for (int dy = -ring; dy <= ring; dy++) {
+                for (int dx = -ring; dx <= ring; dx++) {
+                    if (Math.max(Math.abs(dx), Math.abs(dy)) != ring) {
+                        continue;
+                    }
+                    if (map.isFootprintFree(x + dx, y + dy, 1, 1,
+                            net.chonkbase.chonkcraft.engine.map.TileFlag.LAND_ALLOWED,
+                            net.chonkbase.chonkcraft.engine.map.GameMap.OCCUPANCY_FLAGS)) {
+                        return new int[] {x + dx, y + dy};
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    /** Places one of a map's units where the map puts it, or answers null. */
+    private static net.chonkbase.chonkcraft.engine.unit.Unit place(World world,
+            java.util.function.Function<String, UnitType> roster, PudMap.PudUnit entry) {
+        UnitType type = world.registeredUnitType(entry.typeName());
+        if (type == null) {
+            type = roster.apply(entry.typeName());
+        }
+        if (type == null) {
+            return null;
+        }
+        // Beside the asked-for square when that square will not take it,
+        // which is what CclCreateUnit does with every unit a map places.
+        // Placing regardless put an oil platform on top of an oil tanker
+        // on the second demo map and moved every ship the map placed
+        // after it; skipping instead -- which is what this did when
+        // createUnit answered null -- loses the unit altogether, so a map
+        // that puts two things on one square keeps both upstream and one
+        // here.
+        net.chonkbase.chonkcraft.engine.unit.Unit made =
+                world.createUnitForMap(type, entry.player(), entry.x(), entry.y());
+        if (made == null) {
+            return null;
+        }
+        applyPudPlacementMetadata(world, made, entry);
+        return made;
     }
 
     /** Applies the non-positional fields wartool emits after CreateUnit. */

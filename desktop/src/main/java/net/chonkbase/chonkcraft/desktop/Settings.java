@@ -164,6 +164,39 @@ final class Settings {
         set(MUSIC_VOLUME, Float.toString(SoundServer.clamp(music)));
     }
 
+    /**
+     * Whether the effects and the music are muted, for this run of the program.
+     *
+     * <p>Held here, beside the volumes, so the main menu's Sound Options page
+     * and the in-game Ctrl+S and Ctrl+M switches are one switch: a player who
+     * mutes the music in the menu starts a game with it muted, and one who
+     * presses Ctrl+M in a game and quits to the menu does not have the menu
+     * theme blare back at them.
+     *
+     * <p>Never written to the file. The in-game switches have never outlived
+     * the game they were pressed in, so that a player who mutes for a phone
+     * call and then quits does not come back to a silent game with nothing on
+     * the slider to explain it; keeping the flag out of the file keeps that.
+     * The volumes themselves are still saved, at the level the switch will
+     * put back. This is this fork's own choice rather than a rule read from
+     * the original.
+     */
+    private boolean effectsMuted;
+    private boolean musicMuted;
+
+    boolean effectsMuted() {
+        return effectsMuted;
+    }
+
+    boolean musicMuted() {
+        return musicMuted;
+    }
+
+    void setMuted(boolean effects, boolean music) {
+        effectsMuted = effects;
+        musicMuted = music;
+    }
+
     private float volume(String key) {
         String written = values.getProperty(key);
         if (written == null || written.isBlank()) {

@@ -96,7 +96,8 @@ class CustomScenarioMenuTest {
         assertNull(chosen.get(), "the map started before its settings were shown");
         assertEquals("Custom Scenario", menu.headingForTest());
         assertEquals(List.of("Race: Map Default", "Opponents: Map Default",
-                        "Resources: Map Default", "Start Game", "Previous Menu"),
+                        "Resources: Map Default", "Units: Map Default", "Tileset: Map Default",
+                        "Start Game", "Previous Menu"),
                 menu.captionsForTest(), "the page's rows");
     }
 
@@ -106,7 +107,7 @@ class CustomScenarioMenuTest {
         AtomicReference<MenuScreen.Launch> chosen = new AtomicReference<>();
         MenuScreen menu = scenarioPage(map -> fourSeats(), chosen);
 
-        menu.pressForTest(3);
+        menu.pressForTest(5);
 
         assertNotNull(chosen.get(), "Start sent nothing");
         assertEquals(MenuScreen.Launch.skirmish(MAPS.getFirst()), chosen.get(),
@@ -147,7 +148,7 @@ class CustomScenarioMenuTest {
     }
 
     @Test
-    @DisplayName("start launches the chosen map with the chosen race, opponents and resources")
+    @DisplayName("start launches the chosen map with every setting the page shows")
     void startCarriesTheChosenSettings() {
         AtomicReference<MenuScreen.Launch> chosen = new AtomicReference<>();
         MenuScreen menu = scenarioPage(map -> fourSeats(), chosen);
@@ -159,14 +160,51 @@ class CustomScenarioMenuTest {
         for (int press = 0; press < 3; press++) {
             menu.pressForTest(2);
         }
-        assertNull(chosen.get(), "changing a setting started the game");
         menu.pressForTest(3);
+        menu.pressForTest(4);
+        menu.pressForTest(4);
+        assertNull(chosen.get(), "changing a setting started the game");
+        menu.pressForTest(5);
 
         assertNotNull(chosen.get(), "Start sent nothing");
         assertEquals(MAPS.getFirst(), chosen.get().map(), "the wrong map was started");
         assertEquals(new CustomScenario(PudMap.Race.ORC, OptionalInt.of(2),
-                        CustomScenario.StartingResources.HIGH), chosen.get().scenario(),
+                        CustomScenario.StartingResources.HIGH,
+                        CustomScenario.StartingUnits.ONE_WORKER, PudMap.Tileset.WINTER),
+                chosen.get().scenario(),
                 "the launch lost a setting the page showed");
+    }
+
+    @Test
+    @DisplayName("the units row offers one worker, named for the race the player will have")
+    void theUnitsRowNamesTheWorkerOfThePlayersRace() {
+        MenuScreen menu = scenarioPage(map -> fourSeats(), new AtomicReference<>());
+
+        type(menu, 'u');
+        assertEquals("Units: One Peasant Only", menu.captionsForTest().get(3),
+                "a human player on one worker is offered a peasant");
+        type(menu, 'r');
+        type(menu, 'r');
+        assertEquals("Units: One Peon Only", menu.captionsForTest().get(3),
+                "an orc player was still promised a peasant");
+        type(menu, 'u');
+        assertEquals("Units: Map Default", menu.captionsForTest().get(3),
+                "the units row does not come back round to the map's own");
+    }
+
+    @Test
+    @DisplayName("the tileset row steps through the four terrains and back to the map's own")
+    void theTilesetRowCyclesTheFourTerrains() {
+        MenuScreen menu = scenarioPage(map -> fourSeats(), new AtomicReference<>());
+
+        List<String> seen = new ArrayList<>();
+        for (int press = 0; press < 5; press++) {
+            type(menu, 't');
+            seen.add(menu.captionsForTest().get(4));
+        }
+        assertEquals(List.of("Tileset: Forest", "Tileset: Winter", "Tileset: Wasteland",
+                        "Tileset: Swamp", "Tileset: Map Default"), seen,
+                "the tileset row's values");
     }
 
     @Test
@@ -199,8 +237,8 @@ class CustomScenarioMenuTest {
         menu.pressForTest(1);
         assertEquals("Custom Scenario", menu.headingForTest());
 
-        assertEquals("Previous Menu", menu.captionsForTest().get(4));
-        menu.pressForTest(4);
+        assertEquals("Previous Menu", menu.captionsForTest().get(6));
+        menu.pressForTest(6);
 
         assertEquals("Maps 7 to 8 of 8", menu.headingForTest(),
                 "Previous Menu went somewhere other than the page the map was chosen from");
@@ -220,7 +258,7 @@ class CustomScenarioMenuTest {
                 "a race was offered for a map whose player slot is unknown");
         assertEquals("Opponents: Map Default", settings(menu).get(1),
                 "an opponent count was offered for a map whose slots are unknown");
-        menu.pressForTest(3);
+        menu.pressForTest(5);
 
         assertEquals(MenuScreen.Launch.skirmish(MAPS.getFirst()), chosen.get(),
                 "the unreadable map did not launch as the map list would have");

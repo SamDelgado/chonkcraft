@@ -132,4 +132,34 @@ class CustomScenarioSaveTest {
         assertEquals(onlyResources, LoadGame.customScenario(save(world, onlyResources)),
                 "a resources-only scenario read back with a race or an opponent count");
     }
+
+    @Test
+    @DisplayName("a one-worker start is remembered by the save, alone or beside the other settings")
+    void aOneWorkerStartSurvivesTheSave() throws IOException {
+        PudMap map = pud();
+        CustomScenario onlyUnits = CustomScenario.MAP_DEFAULT
+                .withUnits(CustomScenario.StartingUnits.ONE_WORKER);
+        assertEquals(onlyUnits, LoadGame.customScenario(
+                        save(world(Player.forCustomScenario(map, onlyUnits)), onlyUnits)),
+                "a save of a one-worker start read back as the map's own units");
+
+        CustomScenario everything = ORC_AGAINST_ONE
+                .withUnits(CustomScenario.StartingUnits.ONE_WORKER);
+        assertEquals(everything, LoadGame.customScenario(
+                        save(world(Player.forCustomScenario(map, everything)), everything)),
+                "a one-worker start lost a setting beside it on the way through the save");
+    }
+
+    @Test
+    @DisplayName("a map played in another tileset loads back in that tileset")
+    void aTilesetOverrideSurvivesTheSave() throws IOException {
+        PudMap map = pud();
+        CustomScenario winter = CustomScenario.MAP_DEFAULT.withTileset(PudMap.Tileset.WINTER);
+        CustomScenario read = LoadGame.customScenario(
+                save(world(Player.forCustomScenario(map, winter)), winter));
+
+        assertEquals(winter, read, "the save forgot the tileset the map was played in");
+        assertEquals(PudMap.Tileset.WINTER, read.applyTo(map).tileset(),
+                "the loaded scenario does not put the forest map back in winter");
+    }
 }

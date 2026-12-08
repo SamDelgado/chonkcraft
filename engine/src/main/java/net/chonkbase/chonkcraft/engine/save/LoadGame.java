@@ -103,7 +103,9 @@ public final class LoadGame {
      *
      * <p>Asked before the world is built, because the answer decides the
      * player table the world is built with: which slots are computers, which
-     * are closed, and the player's race. The banks are not taken from here --
+     * are closed, and the player's race; and the tileset the map's terrain is
+     * read in, which the save's terrain records assume. The banks are not
+     * taken from here --
      * the save's own resource records overwrite them once it is applied.
      *
      * @return the scenario, or null when the save names none -- a campaign
@@ -123,7 +125,10 @@ public final class LoadGame {
             Object race = info.rawGet("ScenarioRace");
             Object opponents = info.rawGet("ScenarioOpponents");
             Object resources = info.rawGet("ScenarioResources");
-            if (race == null && opponents == null && resources == null) {
+            Object units = info.rawGet("ScenarioUnits");
+            Object tileset = info.rawGet("ScenarioTileset");
+            if (race == null && opponents == null && resources == null && units == null
+                    && tileset == null) {
                 return new Object[0];
             }
             found[0] = new net.chonkbase.chonkcraft.engine.CustomScenario(
@@ -135,7 +140,15 @@ public final class LoadGame {
                             ? net.chonkbase.chonkcraft.engine.CustomScenario.StartingResources
                                     .MAP_DEFAULT
                             : net.chonkbase.chonkcraft.engine.CustomScenario.StartingResources
-                                    .valueOf(string(resources).toUpperCase(Locale.ROOT)));
+                                    .valueOf(string(resources).toUpperCase(Locale.ROOT)),
+                    units == null
+                            ? net.chonkbase.chonkcraft.engine.CustomScenario.StartingUnits
+                                    .MAP_DEFAULT
+                            : net.chonkbase.chonkcraft.engine.CustomScenario.StartingUnits
+                                    .valueOf(string(units).toUpperCase(Locale.ROOT)),
+                    tileset == null ? null
+                            : net.chonkbase.chonkcraft.data.map.PudMap.Tileset.valueOf(
+                                    string(tileset).toUpperCase(Locale.ROOT)));
             return new Object[0];
         });
         run(reader, script);

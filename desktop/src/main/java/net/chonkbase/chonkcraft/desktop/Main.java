@@ -305,8 +305,7 @@ public final class Main {
     private static void applySavedVolumes(net.chonkbase.chonkcraft.engine.sound.GameAudio audio) {
         var volumes = new net.chonkbase.chonkcraft.engine.sound.SoundServer(
                 audio.mixer(), null, null, null);
-        volumes.setEffectVolume(settings().effectVolume());
-        volumes.setMusicVolume(settings().musicVolume());
+        SoundOptions.apply(volumes, settings());
     }
 
     private static void runMenu(GameData data, AssetSource assets, List<Path> maps,
@@ -345,6 +344,7 @@ public final class Main {
                         null, null, -1, null, launch.scenario()));
             }
         });
+        menu.offerSoundOptions(new SoundOptions(settings(), sound.server()));
         menu.showMainMenu(data, maps);
         window().setKeyListener(null);
         window().setTitle("chonkcraft");
@@ -1397,8 +1397,7 @@ public final class Main {
                 audio.mixer(),
                 new net.chonkbase.chonkcraft.engine.sound.CdMusic(assets, audio.mixer()),
                 data.music(), preferred);
-        server.setEffectVolume(settings().effectVolume());
-        server.setMusicVolume(settings().musicVolume());
+        SoundOptions.apply(server, settings());
         frontEndAudio = new FrontEndAudio(audio, server);
         registerShutdown(Main::closeFrontEndAudio);
         return frontEndAudio;
@@ -1489,13 +1488,28 @@ public final class Main {
             world = mission.world();
             placed = world.units().size();
         } else {
+            PudMap read;
             try {
-                source = PudReader.read(mapBytes(assets, mapFile));
+                read = PudReader.read(mapBytes(assets, mapFile));
             } catch (java.io.IOException e) {
                 System.err.println("Cannot read " + mapFile + ": " + e.getMessage());
                 System.exit(2);
                 return;
             }
+            // A save made from the Custom Scenario page says which slots it
+            // closed, which race the player took and which tileset the map
+            // was played in. Rebuilt from the map alone, a closed computer
+            // slot came back as a computer, with an AI and no units, and an
+            // orc player was handed the human sidebar over orc units.
+            if (preparedNetworkWorld == null && savedScript != null) {
+                scenario = LoadGame.customScenario(savedScript);
+            }
+            // The tileset goes in before anything is built from the map, so
+            // the ground, the sprites and the buttons all ask the same one.
+            // The map's own tileset, and every game not from the Custom
+            // Scenario page, leaves the map exactly as it was read.
+            source = scenario != null && preparedNetworkWorld == null
+                    ? scenario.applyTo(read) : read;
             if (preparedNetworkWorld != null) {
                 // Already built, and already wrapped in the lockstep driver.
                 // Building a second one here would leave the driver advancing
@@ -1503,12 +1517,6 @@ public final class Main {
                 world = preparedNetworkWorld;
                 placed = world.units().size();
             } else if (savedScript != null) {
-                // A save made from the Custom Scenario page says which slots it
-                // closed and which race the player took. Rebuilt from the map
-                // alone, a closed computer slot came back as a computer, with an
-                // AI and no units, and an orc player was handed the human
-                // sidebar over orc units.
-                scenario = LoadGame.customScenario(savedScript);
                 world = new World(
                         GameMap.from(source, data.loadTileset(source.tileset()).tileset()),
                         scenario != null
@@ -1530,8 +1538,10 @@ public final class Main {
                 // along -- "Take first slot for person on this computer,
                 // fill other with computer players".
                 //
-                // A Custom Scenario changes that table and nothing else; the
-                // map-default one is this same call.
+                // A Custom Scenario changes that table, which of the map's
+                // units are placed when it asks for one worker each, and the
+                // tileset (applied to the map above); the map-default one
+                // changes none of them.
                 world = new World(
                         GameMap.from(source, data.loadTileset(source.tileset()).tileset()),
                         scenario == null || scenario.isMapDefault()
@@ -1539,7 +1549,7 @@ public final class Main {
                                 : net.chonkbase.chonkcraft.engine.Player.forCustomScenario(
                                         source, scenario));
                 data.configureWorld(world, source);
-                placed = data.populate(world, source);
+                placed = data.populate(world, source, scenario);
             }
         }
 
@@ -1661,8 +1671,7 @@ public final class Main {
         if (!gameSession.closeWith(server::close)) {
             return;
         }
-        server.setEffectVolume(settings.effectVolume());
-        server.setMusicVolume(settings.musicVolume());
+        SoundOptions.apply(server, settings);
         // Unconditionally, even when nothing can start. It is the silencing
         // that matters: this is where the briefing theme or the menu theme the
         // last screen left running has to stop, and skipping the call because
@@ -2158,6 +2167,12 @@ public final class Main {
             // game that is silent for good with nothing on the slider to
             // explain it. Upstream keeps the two apart in the same way:
             // wc2.preferences carries MusicEnabled beside MusicVolume.
+            //
+            // The switches themselves are shared with the main menu's Sound
+            // Options page for the rest of the run, though never written to
+            // the file: Ctrl+M pressed here used to be forgotten the moment
+            // the game ended, and the menu theme came straight back.
+            settings.setMuted(screen.soundMuted(), screen.musicMuted());
             if (screen.musicMuted() || screen.soundMuted()) {
                 return;
             }
@@ -2320,6 +2335,13 @@ public final class Main {
             }
         };
         screen.setSession(session);
+        // A mute chosen on the menu's Sound Options page, or left on by Ctrl+S
+        // or Ctrl+M in the last game, is already on: the server was started at
+        // nothing. The screen is told the level it is holding back, so the
+        // in-game switch puts the sound back where the player left it rather
+        // than at nothing.
+        screen.startMuted(settings.effectsMuted() ? settings.effectVolume() : -1f,
+                settings.musicMuted() ? settings.musicVolume() : -1f);
         if (network != null) {
             screen.setMultiplayerQuitAction(session::endScenario);
         }

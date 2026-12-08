@@ -1102,6 +1102,14 @@ public final class SaveGame {
             out.write("  ScenarioResources = "
                     + quote(scenario.resources().name().toLowerCase(Locale.ROOT)) + ",\n");
         }
+        if (scenario.units() != CustomScenario.StartingUnits.MAP_DEFAULT) {
+            out.write("  ScenarioUnits = "
+                    + quote(scenario.units().name().toLowerCase(Locale.ROOT)) + ",\n");
+        }
+        if (scenario.tileset() != null) {
+            out.write("  ScenarioTileset = "
+                    + quote(scenario.tileset().name().toLowerCase(Locale.ROOT)) + ",\n");
+        }
     }
 
     /** A native document string literal, or {@code nil} for a missing value. */

@@ -4100,8 +4100,12 @@ final class GameScreen extends JPanel {
             return "";
         }
         if (mutedEffects >= 0) {
-            session.setEffectVolume(mutedEffects);
+            // Cleared before the volume goes back, so whoever hears of the
+            // change sees the sound already on; the other way round, the
+            // menu's Sound Options page was told the effects were still off.
+            float level = mutedEffects;
             mutedEffects = -1f;
+            session.setEffectVolume(level);
             return "sound on";
         }
         mutedEffects = session.effectVolume();
@@ -4114,13 +4118,26 @@ final class GameScreen extends JPanel {
             return "";
         }
         if (mutedMusic >= 0) {
-            session.setMusicVolume(mutedMusic);
+            float level = mutedMusic;
             mutedMusic = -1f;
+            session.setMusicVolume(level);
             return "music on";
         }
         mutedMusic = session.musicVolume();
         session.setMusicVolume(0f);
         return "music off";
+    }
+
+    /**
+     * Starts the game with the effects, the music or both already muted.
+     *
+     * <p>For a mute carried in from the main menu or the last game: the sound
+     * server is already at nothing, and these are the levels Ctrl+S and
+     * Ctrl+M put back. Minus one leaves that side unmuted.
+     */
+    void startMuted(float effectsLevel, float musicLevel) {
+        mutedEffects = effectsLevel < 0 ? -1f : effectsLevel;
+        mutedMusic = musicLevel < 0 ? -1f : musicLevel;
     }
 
     /** Whether the effects are silenced, for the test that drives the key. */
