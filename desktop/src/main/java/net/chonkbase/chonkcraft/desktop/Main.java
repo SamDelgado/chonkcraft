@@ -341,7 +341,8 @@ public final class Main {
                 // Off the event thread: loading a map reads and decodes
                 // several megabytes, and doing that here would freeze the menu
                 // on the frame the player pressed.
-                loadFromMenu(() -> start(data, assets, pipeline, null, launch.map()));
+                loadFromMenu(() -> start(data, assets, pipeline, null, launch.map(), null, 0,
+                        null, null, -1, null, launch.scenario()));
             }
         });
         menu.showMainMenu(data, maps);
@@ -829,7 +830,7 @@ public final class Main {
                 lobby.localPlayer(), lobby.map().getFileName());
 
         start(data, assets, pipeline, null, lobby.map(), null, 0,
-                started.game(), world, lobby.localPlayer(), synchronizedMap);
+                started.game(), world, lobby.localPlayer(), synchronizedMap, null);
     }
 
     /**
@@ -1446,7 +1447,7 @@ public final class Main {
             String campaignName, int missionNumber,
             net.chonkbase.chonkcraft.engine.network.NetworkGame network) {
         start(data, assets, pipeline, mission, mapFileOrNull, campaignName,
-                missionNumber, network, null, -1, null);
+                missionNumber, network, null, -1, null, null);
     }
 
     /**
@@ -1457,13 +1458,19 @@ public final class Main {
      * mutable static lets a later load replace or inherit another game's slot;
      * a joiner that inherited an unused slot owned no units, had no sight, and
      * saw a completely black battlefield.
+     *
+     * <p>The Custom Scenario travels the same way and for the same reason. It
+     * is null for every game that did not come from the single-player map
+     * list, and a map-default one starts the table {@code forSoloGame} always
+     * has.
      */
     private static void start(GameData data, AssetSource assets,
             Java2DPipeline.Choice pipeline, Mission mission, Path mapFileOrNull,
             String campaignName, int missionNumber,
             net.chonkbase.chonkcraft.engine.network.NetworkGame network,
             World preparedNetworkWorld, int preparedLocalPlayer,
-            byte[] synchronizedMapBytes) {
+            byte[] synchronizedMapBytes,
+            net.chonkbase.chonkcraft.engine.CustomScenario chosenScenario) {
         GameSessions.Session gameSession = gameSessions.begin();
         if (network != null) {
             gameSession.closeWith(network::close);
@@ -1472,6 +1479,7 @@ public final class Main {
             return;
         }
         Path mapFile = mapFileOrNull;
+        net.chonkbase.chonkcraft.engine.CustomScenario scenario = chosenScenario;
         PudMap source;
         World world;
         int placed;
@@ -1495,9 +1503,18 @@ public final class Main {
                 world = preparedNetworkWorld;
                 placed = world.units().size();
             } else if (savedScript != null) {
+                // A save made from the Custom Scenario page says which slots it
+                // closed and which race the player took. Rebuilt from the map
+                // alone, a closed computer slot came back as a computer, with an
+                // AI and no units, and an orc player was handed the human
+                // sidebar over orc units.
+                scenario = LoadGame.customScenario(savedScript);
                 world = new World(
                         GameMap.from(source, data.loadTileset(source.tileset()).tileset()),
-                        net.chonkbase.chonkcraft.engine.Player.from(source));
+                        scenario != null
+                                ? net.chonkbase.chonkcraft.engine.Player.forCustomScenario(
+                                        source, scenario)
+                                : net.chonkbase.chonkcraft.engine.Player.from(source));
                 data.configureWorld(world, source);
                 // The save says what is on the map; the map's own placements
                 // are a starting position this game has long since left.
@@ -1512,9 +1529,15 @@ public final class Main {
                 // nothing and never came. CPlayer::Init has said so all
                 // along -- "Take first slot for person on this computer,
                 // fill other with computer players".
+                //
+                // A Custom Scenario changes that table and nothing else; the
+                // map-default one is this same call.
                 world = new World(
                         GameMap.from(source, data.loadTileset(source.tileset()).tileset()),
-                        net.chonkbase.chonkcraft.engine.Player.forSoloGame(source));
+                        scenario == null || scenario.isMapDefault()
+                                ? net.chonkbase.chonkcraft.engine.Player.forSoloGame(source)
+                                : net.chonkbase.chonkcraft.engine.Player.forCustomScenario(
+                                        source, scenario));
                 data.configureWorld(world, source);
                 placed = data.populate(world, source);
             }
@@ -1645,7 +1668,7 @@ public final class Main {
         // last screen left running has to stop, and skipping the call because
         // there is no device is how it went on playing over the map.
         if (!gameSession.runIfCurrent(() ->
-                server.playBattleMusic(source.races()[localPlayer] == PudMap.Race.ORC,
+                server.playBattleMusic(localRace(world, source, localPlayer) == PudMap.Race.ORC,
                         network == null && ("human".equals(campaignName)
                                 || "orc".equals(campaignName))))) {
             return;
@@ -1715,11 +1738,13 @@ public final class Main {
             }
         }
         BattleShowcase.Result openingShowcase = showcase;
+        net.chonkbase.chonkcraft.engine.CustomScenario playing = scenario;
         SwingUtilities.invokeLater(() -> gameSession.runIfCurrent(() -> show(
                 title, world, data, terrain,
                 tileset.palette(), tilesetName, localPlayer, source, audio, server, settings,
                 running, onFinished,
-                savePath, campaignName, missionNumber, network, tileset.cyclingRanges(),
+                savePath, campaignName, missionNumber, playing, network,
+                tileset.cyclingRanges(),
                 assets, pipeline,
                 FogTiles.from(tileset.sheet(), data.fogOfWar().levels()),
                 openingShowcase,
@@ -1848,6 +1873,20 @@ public final class Main {
         return 0;
     }
 
+    /**
+     * The race the local player is playing, which is the world's, not the map's.
+     *
+     * <p>The map's race for a slot is only where the game starts from: a
+     * Custom Scenario or a lobby can give the slot the other race, and the
+     * units the map places for it are converted to match. Reading the map here
+     * put an orc player's peons and great hall under the human sidebar and the
+     * human battle music.
+     */
+    static PudMap.Race localRace(World world, PudMap source, int localPlayer) {
+        var player = world.player(localPlayer);
+        return player != null ? player.race() : source.races()[localPlayer];
+    }
+
     /** Keeps a lobby's player slot scoped to that one game startup. */
     static int localPlayerForStart(PudMap source, int preparedLocalPlayer) {
         return preparedLocalPlayer >= 0
@@ -1874,6 +1913,7 @@ public final class Main {
             Mission mission,
             java.util.function.BiConsumer<JFrame, Boolean> onFinished,
             String saveMapPath, String campaignName, int missionNumber,
+            net.chonkbase.chonkcraft.engine.CustomScenario scenario,
             net.chonkbase.chonkcraft.engine.network.NetworkGame network,
             java.util.List<int[]> cyclingRanges,
             AssetSource assets, Java2DPipeline.Choice pipeline,
@@ -1888,7 +1928,7 @@ public final class Main {
         int viewHeight = Math.max(240, shell.contentHeight());
 
         // The sidebar is drawn from the race's own interface art.
-        String race = source.races()[localPlayer] == PudMap.Race.ORC ? "orc" : "human";
+        String race = localRace(world, source, localPlayer) == PudMap.Race.ORC ? "orc" : "human";
 
         // Every coordinate in the sidebar comes out of the race's own layout
         // script, computed for the size of window it is about to be drawn in:
@@ -1945,7 +1985,7 @@ public final class Main {
         // Only the launcher knows where the world came from, so it is what
         // tells the screen how to write itself back out.
         screen.setLayout(layout);
-        screen.setSaveContext(saveMapPath, campaignName, missionNumber);
+        screen.setSaveContext(saveMapPath, campaignName, missionNumber, scenario);
         // And which triggers are still armed, so a save can put them back the
         // way they were rather than the way the map script installed them.
         if (mission != null) {

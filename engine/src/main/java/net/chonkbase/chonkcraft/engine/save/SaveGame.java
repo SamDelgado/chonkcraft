@@ -9,6 +9,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Locale;
 import java.util.zip.GZIPOutputStream;
+import net.chonkbase.chonkcraft.engine.CustomScenario;
 import net.chonkbase.chonkcraft.engine.Player;
 import net.chonkbase.chonkcraft.engine.World;
 import net.chonkbase.chonkcraft.engine.ai.AiForce;
@@ -94,7 +95,36 @@ public final class SaveGame {
                 armedTriggers == null ? null
                         : new TriggerSystem.SavedState(armedTriggers, java.util.List.of(),
                                 java.util.List.of()),
-                out, 3);
+                out, 3, null);
+    }
+
+    /**
+     * Writes a skirmish started from the Custom Scenario page.
+     *
+     * <p>The save carries the scenario because the player table is not
+     * otherwise in it: a load rebuilds the table from the map, and the map
+     * says nothing about which slots the scenario closed or which race the
+     * player chose. Rebuilt from the map alone, a closed computer slot came
+     * back as a computer with an AI and no units, and an orc player came
+     * back on a human slot commanding orc units through the human sidebar.
+     *
+     * <p>A map-default scenario writes the same document {@link #write(World,
+     * String, String, int, Path)} does, so a plain skirmish save is unchanged.
+     */
+    public static void writeCustomScenario(World world, String mapPath,
+            CustomScenario scenario, Path file) throws IOException {
+        Files.createDirectories(file.toAbsolutePath().getParent());
+        try (OutputStream raw = Files.newOutputStream(file);
+                OutputStream gzip = new GZIPOutputStream(raw);
+                Writer out = new OutputStreamWriter(gzip, StandardCharsets.UTF_8)) {
+            writeCustomScenario(world, mapPath, scenario, out);
+        }
+    }
+
+    /** Stream form of {@link #writeCustomScenario(World, String, CustomScenario, Path)}. */
+    public static void writeCustomScenario(World world, String mapPath,
+            CustomScenario scenario, Writer out) throws IOException {
+        writeDocument(world, mapPath, null, 0, null, out, 3, scenario);
     }
 
     /** Writes a version-four save carrying every mutable trigger field. */
@@ -112,12 +142,12 @@ public final class SaveGame {
      * TriggerSystem.SavedState, Path)}. */
     public static void writeWithTriggers(World world, String mapPath, String campaign,
             int mission, TriggerSystem.SavedState triggerState, Writer out) throws IOException {
-        writeDocument(world, mapPath, campaign, mission, triggerState, out, 4);
+        writeDocument(world, mapPath, campaign, mission, triggerState, out, 4, null);
     }
 
     private static void writeDocument(World world, String mapPath, String campaign,
             int mission, TriggerSystem.SavedState triggerState, Writer out,
-            int version) throws IOException {
+            int version, CustomScenario scenario) throws IOException {
         out.write("SaveFormat(\"chonkcraft-save\", " + version + ")\n\n");
 
         out.write("SavedGameInfo({\n");
@@ -132,6 +162,7 @@ public final class SaveGame {
         out.write("  SyncRandDraws = " + world.randomDraws() + ",\n");
         out.write("  BattleNetRandSeed = " + world.battleNetRandomSeed() + ",\n");
         out.write("  BattleNetRandDraws = " + world.battleNetRandomDraws() + ",\n");
+        writeScenario(scenario, out);
         out.write("})\n\n");
 
         out.write("GameCycle = " + world.cycle() + "\n\n");
@@ -1046,6 +1077,31 @@ public final class SaveGame {
         }
         state.append(" })\n");
         out.write(state.toString());
+    }
+
+    /**
+     * The Custom Scenario settings that differ from the map's, as header fields.
+     *
+     * <p>Fields rather than a call of their own, so a build that predates them
+     * reads the save as the skirmish it would have loaded anyway. Only the
+     * settings that were changed are written; a field that is absent is map
+     * default, which is also how every save written before them reads.
+     */
+    private static void writeScenario(CustomScenario scenario, Writer out) throws IOException {
+        if (scenario == null || scenario.isMapDefault()) {
+            return;
+        }
+        if (scenario.race() != null) {
+            out.write("  ScenarioRace = "
+                    + quote(scenario.race().name().toLowerCase(Locale.ROOT)) + ",\n");
+        }
+        if (scenario.opponents().isPresent()) {
+            out.write("  ScenarioOpponents = " + scenario.opponents().getAsInt() + ",\n");
+        }
+        if (scenario.resources() != CustomScenario.StartingResources.MAP_DEFAULT) {
+            out.write("  ScenarioResources = "
+                    + quote(scenario.resources().name().toLowerCase(Locale.ROOT)) + ",\n");
+        }
     }
 
     /** A native document string literal, or {@code nil} for a missing value. */

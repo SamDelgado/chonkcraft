@@ -165,7 +165,7 @@ class MenuScreenTest {
     }
 
     @Test
-    @DisplayName("choosing a map reports the file")
+    @DisplayName("choosing a map and starting it reports the file")
     void choosingAMapReportsIt() {
         Fixture fixture = load();
         Assumptions.assumeTrue(!fixture.maps().isEmpty(), "no maps in this installation");
@@ -175,7 +175,11 @@ class MenuScreenTest {
         menu.showMapsForTest(fixture.data(), fixture.maps());
         render(menu);
 
+        // The map opens its Custom Scenario page; Start is the fourth row.
         menu.pressForTest(0);
+        assertNull(chosen.get(), "choosing a map started it before its settings were shown");
+        render(menu);
+        menu.pressForTest(3);
         assertNotNull(chosen.get());
         assertNull(chosen.get().campaign(), "a map choice is not a campaign choice");
         assertEquals(fixture.maps().getFirst(), chosen.get().map());
@@ -230,6 +234,10 @@ class MenuScreenTest {
         pages.put("multiplayer", () ->
                 menu.showMultiplayerForTest(fixture.data(), fixture.maps()));
         pages.put("maps", () -> menu.showMapsForTest(fixture.data(), fixture.maps()));
+        pages.put("custom scenario", () -> {
+            menu.showMapsForTest(fixture.data(), fixture.maps());
+            menu.pressForTest(0);
+        });
         pages.put("host maps", () ->
                 menu.showMultiplayerMapsForTest(fixture.data(), fixture.maps()));
         pages.put("saves", () -> menu.showSavesForTest(fixture.data(), fixture.maps(), saves));

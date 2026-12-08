@@ -4995,11 +4995,25 @@ final class GameScreen extends JPanel {
     private String saveMapPath;
     private String saveCampaign;
     private int saveMission;
+    private net.chonkbase.chonkcraft.engine.CustomScenario saveScenario;
 
     void setSaveContext(String mapPath, String campaign, int mission) {
+        setSaveContext(mapPath, campaign, mission, null);
+    }
+
+    /**
+     * The same, for a skirmish started from the Custom Scenario page.
+     *
+     * <p>The scenario goes into the save because a load rebuilds the player
+     * table from the map, and the map does not know which slots the scenario
+     * closed or which race the player took.
+     */
+    void setSaveContext(String mapPath, String campaign, int mission,
+            net.chonkbase.chonkcraft.engine.CustomScenario scenario) {
         this.saveMapPath = mapPath;
         this.saveCampaign = campaign;
         this.saveMission = mission;
+        this.saveScenario = scenario;
     }
 
     /**
@@ -5030,7 +5044,10 @@ final class GameScreen extends JPanel {
         }
         try {
             java.nio.file.Path file = saveDirectory().resolve(saveName() + SaveGame.SUFFIX);
-            if (triggers == null) {
+            if (triggers == null && saveCampaign == null && saveScenario != null
+                    && !saveScenario.isMapDefault()) {
+                SaveGame.writeCustomScenario(world, saveMapPath, saveScenario, file);
+            } else if (triggers == null) {
                 SaveGame.write(world, saveMapPath, saveCampaign, saveMission, file);
             } else {
                 SaveGame.writeWithTriggers(world, saveMapPath, saveCampaign, saveMission,

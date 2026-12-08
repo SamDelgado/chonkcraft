@@ -99,6 +99,50 @@ public final class LoadGame {
     }
 
     /**
+     * The Custom Scenario a skirmish save was started from.
+     *
+     * <p>Asked before the world is built, because the answer decides the
+     * player table the world is built with: which slots are computers, which
+     * are closed, and the player's race. The banks are not taken from here --
+     * the save's own resource records overwrite them once it is applied.
+     *
+     * @return the scenario, or null when the save names none -- a campaign
+     *     save, a map-default skirmish, or any save written before scenarios
+     *     existed -- and the map's own table is the right one
+     */
+    public static net.chonkbase.chonkcraft.engine.CustomScenario customScenario(String script) {
+        requireSupportedFormat(script);
+        NativeSaveReader reader = new NativeSaveReader();
+        stubEverything(reader);
+        net.chonkbase.chonkcraft.engine.CustomScenario[] found =
+                new net.chonkbase.chonkcraft.engine.CustomScenario[1];
+        reader.register("SavedGameInfo", args -> {
+            if (args.length == 0 || !(args[0] instanceof SaveTable info)) {
+                return new Object[0];
+            }
+            Object race = info.rawGet("ScenarioRace");
+            Object opponents = info.rawGet("ScenarioOpponents");
+            Object resources = info.rawGet("ScenarioResources");
+            if (race == null && opponents == null && resources == null) {
+                return new Object[0];
+            }
+            found[0] = new net.chonkbase.chonkcraft.engine.CustomScenario(
+                    race == null ? null : net.chonkbase.chonkcraft.data.map.PudMap.Race.valueOf(
+                            string(race).toUpperCase(Locale.ROOT)),
+                    opponents == null ? java.util.OptionalInt.empty()
+                            : java.util.OptionalInt.of(integer(opponents)),
+                    resources == null
+                            ? net.chonkbase.chonkcraft.engine.CustomScenario.StartingResources
+                                    .MAP_DEFAULT
+                            : net.chonkbase.chonkcraft.engine.CustomScenario.StartingResources
+                                    .valueOf(string(resources).toUpperCase(Locale.ROOT)));
+            return new Object[0];
+        });
+        run(reader, script);
+        return found[0];
+    }
+
+    /**
      * Which of a mission's triggers the save says are still armed.
      *
      * <p>Asked separately from {@link #apply} because the triggers do not live

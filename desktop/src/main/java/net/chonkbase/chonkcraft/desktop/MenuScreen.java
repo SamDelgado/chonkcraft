@@ -17,7 +17,11 @@ import java.util.function.Consumer;
 import javax.swing.JPanel;
 import net.chonkbase.chonkcraft.data.graphic.IndexedImage;
 import net.chonkbase.chonkcraft.data.graphic.Palette;
+import net.chonkbase.chonkcraft.data.map.PudMap;
+import net.chonkbase.chonkcraft.data.map.PudReader;
+import net.chonkbase.chonkcraft.engine.CustomScenario;
 import net.chonkbase.chonkcraft.engine.GameData;
+import net.chonkbase.chonkcraft.engine.Player;
 
 /**
  * The menus, drawn on Warcraft II's own art.
@@ -133,7 +137,8 @@ final class MenuScreen extends JPanel {
      * them, which is load a world and start the game.
      */
     record Launch(String campaign, int mission, java.nio.file.Path map,
-            java.nio.file.Path save, LobbySetup lobby, Multiplayer multiplayer) {
+            java.nio.file.Path save, LobbySetup lobby, Multiplayer multiplayer,
+            CustomScenario scenario) {
 
         /** Which multiplayer screen to put up, when that is what was chosen. */
         enum Multiplayer {
@@ -150,15 +155,21 @@ final class MenuScreen extends JPanel {
         }
 
         static Launch campaignMission(String campaign, int mission) {
-            return new Launch(campaign, mission, null, null, null, null);
+            return new Launch(campaign, mission, null, null, null, null, null);
         }
 
+        /** A skirmish on the map's own settings, as the map list always started. */
         static Launch skirmish(java.nio.file.Path map) {
-            return new Launch(null, 0, map, null, null, null);
+            return skirmish(map, CustomScenario.MAP_DEFAULT);
+        }
+
+        /** A skirmish on the settings the Custom Scenario page was left at. */
+        static Launch skirmish(java.nio.file.Path map, CustomScenario scenario) {
+            return new Launch(null, 0, map, null, null, null, scenario);
         }
 
         static Launch saved(java.nio.file.Path save) {
-            return new Launch(null, 0, null, save, null, null);
+            return new Launch(null, 0, null, save, null, null, null);
         }
 
         /** Host a game on a chosen map, which opens the lobby. */
@@ -169,27 +180,36 @@ final class MenuScreen extends JPanel {
         /** Host through the selected online or direct transport. */
         static Launch host(java.nio.file.Path map, Multiplayer kind) {
             return new Launch(null, 0, map, null, null,
-                    kind);
+                    kind, null);
         }
 
         /** Go looking for a game to join. The map comes from whoever is hosting. */
         static Launch join() {
-            return new Launch(null, 0, null, null, null, Multiplayer.JOIN);
+            return new Launch(null, 0, null, null, null, Multiplayer.JOIN, null);
         }
 
         /** Join by IP address or LAN discovery without using the online service. */
         static Launch joinDirect() {
-            return new Launch(null, 0, null, null, null, Multiplayer.JOIN_DIRECT);
+            return new Launch(null, 0, null, null, null, Multiplayer.JOIN_DIRECT, null);
         }
 
         /** A lobby that has settled and is ready to become a game. */
         static Launch multiplayer(LobbySetup lobby) {
-            return new Launch(null, 0, lobby.map(), null, lobby, null);
+            return new Launch(null, 0, lobby.map(), null, lobby, null, null);
         }
     }
 
+    /**
+     * Reads the map a player picked, for the Custom Scenario page.
+     *
+     * <p>Answers null when the map cannot be read; the page then offers only
+     * the map's own settings rather than refusing the map.
+     */
+    private final java.util.function.Function<java.nio.file.Path, PudMap> mapReader;
+
     MenuScreen(GameData data, String race, int width, int height, Consumer<Launch> onLaunch) {
         this.onLaunch = onLaunch;
+        this.mapReader = map -> readMap(data, map);
         this.background = load(data, "ui/Menu_background_with_title");
         // The archive's own large widget button, 224 by 28, which is the size
         // the original menu uses. The red set, not the blue: the DOS menu is
@@ -209,6 +229,37 @@ final class MenuScreen extends JPanel {
         setDoubleBuffered(true);
         setFocusable(true);
         installInput();
+    }
+
+    /**
+     * A menu with no art, reading maps through the given reader.
+     *
+     * <p>For checks of what the pages do rather than how they look: every
+     * page, caption and click is the same as on the real menu, and only the
+     * drawing falls back to plain slabs. Without it every check of a page's
+     * behaviour needed the retail archive for a background it never looked at.
+     */
+    MenuScreen(int width, int height,
+            java.util.function.Function<java.nio.file.Path, PudMap> mapReader,
+            Consumer<Launch> onLaunch) {
+        this.onLaunch = onLaunch;
+        this.mapReader = mapReader;
+        this.background = null;
+        this.button = null;
+        this.buttonPressed = null;
+        this.headingFont = null;
+        this.captionFont = null;
+        setPreferredSize(new Dimension(width, height));
+        setFocusable(true);
+        installInput();
+    }
+
+    private static PudMap readMap(GameData data, java.nio.file.Path map) {
+        try {
+            return PudReader.read(Main.mapBytes(data.source(), map));
+        } catch (java.io.IOException | RuntimeException unreadable) {
+            return null;
+        }
     }
 
     private boolean launching;
@@ -405,13 +456,97 @@ final class MenuScreen extends JPanel {
             java.nio.file.Path map = maps.get(i);
             String name = map.getFileName().toString();
             page.add(new Entry(name.replaceFirst("(?i)\\.pud$", ""), hotkeyFor(page.size()),
-                    () -> launch(Launch.skirmish(map))));
+                    () -> showScenario(data, maps, first, map, mapReader.apply(map),
+                            CustomScenario.MAP_DEFAULT)));
         }
         if (last < maps.size()) {
             page.add(new Entry("More Maps", "n", () -> showMapPage(data, maps, last)));
         }
         page.add(new Entry("Previous Menu", "escape", () -> showMainMenu(data, maps)));
         show(place("Maps", first, last, maps.size()), page);
+    }
+
+    /**
+     * The Custom Scenario page: the chosen map's settings, then Start.
+     *
+     * <p>Each setting is one row that steps to its next value when pressed and
+     * says its current value in its caption, so the whole choice is on screen
+     * at once and every value can be reached with one key. Every row starts at
+     * Map Default, which is the game a click on the map name used to start:
+     * pressing Start straight away launches exactly that.
+     *
+     * <p>This departs from retail in what it offers. The retail Custom
+     * Scenario screen also chooses the starting units, the game type and the
+     * tileset, and lays its choices out as drop-down lists beside the map
+     * description rather than as a column of buttons. This page offers race,
+     * opponents and resources only; a game started from it differs from one
+     * the retail screen could start only in those three settings, each of
+     * which {@link Player#forCustomScenario} documents, and which slots retail
+     * picks for a given opponent count has not been read from the binary.
+     *
+     * @param first the first row of the map page the player came from, so
+     *              Previous Menu returns to that page and not the first
+     * @param source the map, or null if it could not be read, in which case
+     *               only the map's own settings are offered
+     */
+    private void showScenario(GameData data, java.util.List<java.nio.file.Path> maps, int first,
+            java.nio.file.Path map, PudMap source, CustomScenario scenario) {
+        boolean seatsAPerson = source != null && java.util.Arrays.asList(source.players())
+                .contains(PudMap.PlayerType.PERSON);
+        int maxOpponents = source == null ? 0 : Player.maxCustomOpponents(source);
+        List<Entry> page = new ArrayList<>();
+        page.add(new Entry("Race: " + raceCaption(scenario.race()), "r",
+                () -> showScenario(data, maps, first, map, source,
+                        seatsAPerson ? scenario.withRace(nextRace(scenario.race())) : scenario)));
+        page.add(new Entry("Opponents: " + (scenario.opponents().isEmpty()
+                        ? "Map Default" : String.valueOf(scenario.opponents().getAsInt())), "o",
+                () -> showScenario(data, maps, first, map, source, scenario.withOpponents(
+                        nextOpponents(scenario.opponents(), maxOpponents)))));
+        page.add(new Entry("Resources: " + resourcesCaption(scenario.resources()), "e",
+                () -> showScenario(data, maps, first, map, source,
+                        scenario.withResources(nextResources(scenario.resources())))));
+        page.add(new Entry("Start Game", "s", () -> launch(Launch.skirmish(map, scenario))));
+        page.add(new Entry("Previous Menu", "escape", () -> showMapPage(data, maps, first)));
+        show("Custom Scenario", page);
+    }
+
+    private static String raceCaption(PudMap.Race race) {
+        if (race == null) {
+            return "Map Default";
+        }
+        return race == PudMap.Race.ORC ? "Orc" : "Human";
+    }
+
+    /** Map Default, Human, Orc, and round again. */
+    private static PudMap.Race nextRace(PudMap.Race race) {
+        if (race == null) {
+            return PudMap.Race.HUMAN;
+        }
+        return race == PudMap.Race.HUMAN ? PudMap.Race.ORC : null;
+    }
+
+    /** Map Default, one, two and on to the map's limit, and round again. */
+    private static java.util.OptionalInt nextOpponents(java.util.OptionalInt opponents,
+            int maxOpponents) {
+        int next = opponents.isEmpty() ? 1 : opponents.getAsInt() + 1;
+        return next > maxOpponents ? java.util.OptionalInt.empty()
+                : java.util.OptionalInt.of(next);
+    }
+
+    private static String resourcesCaption(CustomScenario.StartingResources resources) {
+        return switch (resources) {
+            case MAP_DEFAULT -> "Map Default";
+            case LOW -> "Low";
+            case MEDIUM -> "Medium";
+            case HIGH -> "High";
+        };
+    }
+
+    /** Map Default, Low, Medium, High, and round again. */
+    private static CustomScenario.StartingResources nextResources(
+            CustomScenario.StartingResources resources) {
+        CustomScenario.StartingResources[] all = CustomScenario.StartingResources.values();
+        return all[(resources.ordinal() + 1) % all.length];
     }
 
     /**

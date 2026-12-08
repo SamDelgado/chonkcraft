@@ -80,6 +80,117 @@ public final class Player {
     }
 
     /**
+     * The player table for a single-player Custom Scenario.
+     *
+     * <p>A map-default scenario is exactly {@link #forSoloGame}. Each setting
+     * then changes one thing about it:
+     *
+     * <ul>
+     * <li>Race replaces the race of the local slot -- the map's first
+     * {@code PERSON} slot -- and nothing else. The units the map places for
+     * that slot follow the slot's race when the world takes them in
+     * ({@code World.createUnitForMap}), so a human town hall and peasant on
+     * that slot arrive as a great hall and a peon.
+     * <li>Opponents keeps the local slot as the person and walks the map's
+     * other playable slots -- {@code PERSON} or {@code COMPUTER} in the PUD --
+     * in slot order: the first that many become computers and the rest become
+     * nobody. A nobody slot has no bank, its placed units are refused at map
+     * load, and it gets no computer player.
+     * <li>Resources replaces the bank of every active slot, person or
+     * computer, with the chosen preset. Neutral and rescue slots keep the
+     * PUD's figures, as they do in a map-default game.
+     * </ul>
+     *
+     * <p>Unlike {@link #forNetworkGame} this never applies the BNE network
+     * resource floor: that is the network arm of the lobby bank function, and
+     * a solo map-default game has always started on the PUD's own figures.
+     *
+     * @throws IllegalArgumentException if the scenario asks for more opponents
+     *     than {@link #maxCustomOpponents} allows on this map, or chooses a
+     *     race on a map with no person slot to give it to
+     */
+    public static Player[] forCustomScenario(PudMap map, CustomScenario scenario) {
+        int limit = maxCustomOpponents(map);
+        if (scenario.opponents().isPresent() && scenario.opponents().getAsInt() > limit) {
+            throw new IllegalArgumentException(scenario.opponents().getAsInt()
+                    + " opponents asked for on a map with room for " + limit);
+        }
+        int local = firstPersonSlot(map);
+        PudMap.PlayerType[] types = new PudMap.PlayerType[MAX];
+        PudMap.Race[] races = map.races().clone();
+        Player[] solo = forSoloGame(map);
+        for (int i = 0; i < MAX; i++) {
+            types[i] = solo[i].type();
+        }
+        if (scenario.opponents().isPresent()) {
+            int remaining = scenario.opponents().getAsInt();
+            for (int i = 0; i < MAX; i++) {
+                if (i == local || !isPlayableSlot(map.players()[i])) {
+                    continue;
+                }
+                types[i] = remaining > 0 ? PudMap.PlayerType.COMPUTER : PudMap.PlayerType.NOBODY;
+                remaining--;
+            }
+        }
+        if (scenario.race() != null) {
+            if (local < 0) {
+                throw new IllegalArgumentException(
+                        "a race was chosen on a map with no person slot to give it to");
+            }
+            races[local] = scenario.race();
+        }
+        Player[] players = new Player[MAX];
+        for (int i = 0; i < MAX; i++) {
+            players[i] = new Player(i, types[i], races[i]);
+            if (types[i] == PudMap.PlayerType.NOBODY) {
+                continue;
+            }
+            giveStartingResources(players[i], map, i);
+            CustomScenario.StartingResources preset = scenario.resources();
+            if (preset != CustomScenario.StartingResources.MAP_DEFAULT
+                    && players[i].isActive()) {
+                players[i].set(UnitType.Resource.GOLD, preset.gold());
+                players[i].set(UnitType.Resource.WOOD, preset.lumber());
+                players[i].set(UnitType.Resource.OIL, preset.oil());
+            }
+        }
+        return players;
+    }
+
+    /**
+     * How many computer opponents a Custom Scenario may ask for on a map.
+     *
+     * <p>Every playable slot -- {@code PERSON} or {@code COMPUTER} in the PUD
+     * -- but the one the player sits in. A map with no person slot has no seat
+     * for the player to keep, so it offers no choice at all and answers nought.
+     */
+    public static int maxCustomOpponents(PudMap map) {
+        if (firstPersonSlot(map) < 0) {
+            return 0;
+        }
+        int playable = 0;
+        for (int i = 0; i < MAX; i++) {
+            if (isPlayableSlot(map.players()[i])) {
+                playable++;
+            }
+        }
+        return playable - 1;
+    }
+
+    private static boolean isPlayableSlot(PudMap.PlayerType type) {
+        return type == PudMap.PlayerType.PERSON || type == PudMap.PlayerType.COMPUTER;
+    }
+
+    private static int firstPersonSlot(PudMap map) {
+        for (int i = 0; i < MAX; i++) {
+            if (map.players()[i] == PudMap.PlayerType.PERSON) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    /**
      * Builds the player table under retail BNE rules: keep the neutral bank
      * from the PUD, and disable any additional local person seats.
      */
