@@ -43,10 +43,8 @@ public final class Main {
                 case "render-pack-progress" -> renderPackProgress(parsed.value());
                 case "render-release-notes" -> renderReleaseNotes(parsed.value());
                 case "update" -> update(home, releases);
-                case "launch" -> {
-                    installBootstrap(releases);
-                    launchConfigured(home, packs, releases);
-                }
+                case "launch" -> launchConfigured(home, packs, releases,
+                        installBootstrap(releases));
                 case "ui" -> open(home, packs, importer, releases);
                 default -> throw new IllegalArgumentException(
                         "unknown launcher command " + parsed.command());
@@ -87,8 +85,82 @@ public final class Main {
         System.out.println("Pack: " + result.pack().file());
     }
 
+    /**
+     * Whether this launcher follows the authenticated update channel.
+     *
+     * <p>{@code -Dchonkcraft.update.check=false} turns the channel off for the
+     * whole launcher: no catalog or release-history request is made at start,
+     * after a game exits, or from {@code --update}, and Play runs the game this
+     * launcher bundles (see {@link #playableGame}). The release scripts set it
+     * for a build whose bundled game is not the published one -- a private
+     * fork -- so the official channel can never replace that game with its
+     * own. Upstream uses the switch only for offline development, where the
+     * bundled game is also the one wanted. Pinning the bundled game when the
+     * switch is off is this fork's own choice.
+     */
+    static boolean updatesEnabled() {
+        return Boolean.parseBoolean(System.getProperty("chonkcraft.update.check", "true"));
+    }
+
+    /**
+     * The game Play runs.
+     *
+     * <p>With the update channel on, the selection in {@code launcher.properties},
+     * or the newest installed version when that selection is gone, which is
+     * then recorded as the selection.
+     *
+     * <p>With the channel off and a bundled game installed, the bundled game,
+     * whatever {@code launcher.properties} selects, and the selection is left
+     * as it is. The version library and {@code launcher.properties} are shared
+     * by every ChonkCraft launcher on the computer: an official launcher run in
+     * between selects its own published version there, and an older official
+     * selection is already present on a computer that had the official game
+     * first. Following that selection used to mean a fork's launcher opened
+     * the official game on such a computer, and selecting the fork's version
+     * there would have made an official launcher open the fork's game, since
+     * an official launcher keeps a selection that is still installed. Neither
+     * launcher therefore writes the other's choice.
+     *
+     * @param bundled the game this launcher carries, as {@link #installBootstrap}
+     *     left it in the library, or null when it carries none
+     */
+    static GameReleaseManager.Installed playableGame(GameReleaseManager releases,
+            LauncherState state, GameReleaseManager.Installed bundled) throws IOException {
+        if (!updatesEnabled() && bundled != null) {
+            return bundled;
+        }
+        GameReleaseManager.Installed version = releases.find(state.selectedVersion());
+        if (version == null) {
+            List<GameReleaseManager.Installed> installedVersions = releases.installed();
+            if (!installedVersions.isEmpty()) {
+                version = installedVersions.getFirst();
+                state.selectVersion(version.version());
+                state.save();
+            }
+        }
+        return version;
+    }
+
+    /**
+     * Release history to show when the launcher opens.
+     *
+     * <p>Empty when the update channel is off. The cached history is the
+     * official channel's, shared through the launcher home, and describes
+     * published builds rather than the bundled game this launcher plays; a
+     * {@code WHAT'S NEW} cue for an official release beside a game that does
+     * not contain it would mislead. With no history the release-notes button
+     * is simply disabled.
+     */
+    static ReleaseNotesCatalog.History startingReleaseNotes(GameReleaseManager releases) {
+        return updatesEnabled() ? releases.cachedReleaseNotes()
+                : ReleaseNotesCatalog.History.empty();
+    }
+
     private static void update(LauncherHome home, GameReleaseManager releases)
             throws IOException {
+        if (!updatesEnabled()) {
+            throw new IOException("this launcher was built with game updates turned off");
+        }
         GameReleaseManager.Release release = releases.latest();
         releases.releaseNotes(release);
         if (!releases.isUpdate(release)) {
@@ -103,24 +175,17 @@ public final class Main {
     }
 
     private static void launchConfigured(LauncherHome home, PackLibrary packs,
-            GameReleaseManager releases) throws IOException, InterruptedException {
+            GameReleaseManager releases, GameReleaseManager.Installed bundled)
+            throws IOException, InterruptedException {
         LauncherState state = LauncherState.load(home.stateFile());
         PackLibrary.PackInfo pack = PackLibrary.read(state.selectedPack());
-        GameReleaseManager.Installed version = releases.find(state.selectedVersion());
+        GameReleaseManager.Installed version = playableGame(releases, state, bundled);
         boolean save = false;
         if (pack == null) {
             List<PackLibrary.PackInfo> installedPacks = packs.scan();
             if (!installedPacks.isEmpty()) {
                 pack = installedPacks.getFirst();
                 state.selectPack(pack.file());
-                save = true;
-            }
-        }
-        if (version == null) {
-            List<GameReleaseManager.Installed> installedVersions = releases.installed();
-            if (!installedVersions.isEmpty()) {
-                version = installedVersions.getFirst();
-                state.selectVersion(version.version());
                 save = true;
             }
         }
@@ -140,7 +205,7 @@ public final class Main {
             status = game.exitValue();
             if (status == 0) {
                 state.confirmVersion(version.version());
-                releases.retainNewest(3, List.of(state.selectedVersion()));
+                pruneLibrary(releases, state);
             } else {
                 state.rollbackPending(version.version());
             }
@@ -148,7 +213,7 @@ public final class Main {
         } else {
             state.confirmVersion(version.version());
             state.save();
-            releases.retainNewest(3, List.of(state.selectedVersion()));
+            pruneLibrary(releases, state);
             status = game.waitFor();
         }
         if (status != 0) {
@@ -157,9 +222,24 @@ public final class Main {
         checkForUpdateAfterExit(releases, state);
     }
 
+    /**
+     * Bounds the version library after a healthy game start.
+     *
+     * <p>Skipped when the update channel is off: such a launcher installs
+     * nothing but its bundled game, which pruning always keeps, so the only
+     * versions it could delete are ones another launcher on the computer
+     * downloaded and may still want.
+     */
+    static void pruneLibrary(GameReleaseManager releases, LauncherState state)
+            throws IOException {
+        if (updatesEnabled()) {
+            releases.retainNewest(3, List.of(state.selectedVersion()));
+        }
+    }
+
     /** A non-UI launch gets the same post-game current-channel check as the windowed launcher. */
     static void checkForUpdateAfterExit(GameReleaseManager releases, LauncherState state) {
-        if (!Boolean.parseBoolean(System.getProperty("chonkcraft.update.check", "true"))) {
+        if (!updatesEnabled()) {
             return;
         }
         try {
@@ -179,11 +259,12 @@ public final class Main {
 
     private static void open(LauncherHome home, PackLibrary packs,
             SourceImporter importer, GameReleaseManager releases) {
-        installBootstrap(releases);
+        GameReleaseManager.Installed bundled = installBootstrap(releases);
         SwingUtilities.invokeLater(() -> {
             JFrame frame = new JFrame(ApplicationIdentity.NAME);
             ApplicationIdentity.install(frame);
-            Application application = new Application(frame, home, packs, importer, releases);
+            Application application = new Application(frame, home, packs, importer, releases,
+                    bundled);
             frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
             frame.setContentPane(application.view);
             frame.pack();
@@ -194,7 +275,17 @@ public final class Main {
         });
     }
 
-    private static void installBootstrap(GameReleaseManager releases) {
+    /**
+     * Copies the game this launcher carries into the version library.
+     *
+     * <p>A copy already there under the same version is replaced when its
+     * bytes differ, so rebuilding a package under an unchanged version label
+     * cannot leave the previous build's game behind.
+     *
+     * @return the bundled game as installed, the copy already in the library
+     *     when the copy failed, or null when this launcher carries no game
+     */
+    static GameReleaseManager.Installed installBootstrap(GameReleaseManager releases) {
         String game = System.getProperty("chonkcraft.bootstrap.game", "");
         String version = System.getProperty("chonkcraft.bootstrap.version", "");
         if (game.isBlank()) {
@@ -213,15 +304,20 @@ public final class Main {
             }
         }
         if (game.isBlank()) {
-            return;
+            return null;
         }
         if (version.isBlank()) {
             version = "development";
         }
         try {
-            releases.installBootstrap(version, Path.of(game), null);
+            return releases.installBootstrap(version, Path.of(game), null);
         } catch (IOException e) {
             System.err.println("Bundled game was not installed: " + message(e));
+            try {
+                return releases.find(version);
+            } catch (IOException unreadable) {
+                return null;
+            }
         }
     }
 
@@ -393,6 +489,7 @@ public final class Main {
         private final PackLibrary packs;
         private final SourceImporter importer;
         private final GameReleaseManager releases;
+        private final GameReleaseManager.Installed bundled;
         private final LauncherState state;
         private final LauncherView view;
         private final PackManagerView packManager;
@@ -403,12 +500,14 @@ public final class Main {
         private final AtomicBoolean updateChecking = new AtomicBoolean();
 
         private Application(JFrame frame, LauncherHome home, PackLibrary packs,
-                SourceImporter importer, GameReleaseManager releases) {
+                SourceImporter importer, GameReleaseManager releases,
+                GameReleaseManager.Installed bundled) {
             this.frame = frame;
             this.home = home;
             this.packs = packs;
             this.importer = importer;
             this.releases = releases;
+            this.bundled = bundled;
             state = LauncherState.load(home.stateFile());
             view = new LauncherView(this);
             packManager = new PackManagerView(this);
@@ -428,7 +527,7 @@ public final class Main {
             releaseNotesWindow.setContentPane(releaseNotesView);
             releaseNotesWindow.pack();
             releaseNotesWindow.setResizable(false);
-            releaseNotesHistory = releases.cachedReleaseNotes();
+            releaseNotesHistory = startingReleaseNotes(releases);
             applyReleaseNotes(releaseNotesHistory);
             refresh();
             autoUpdate();
@@ -440,8 +539,7 @@ public final class Main {
          * remains ready to play and the player's ChonkPack is never touched.
          */
         private void autoUpdate() {
-            if (!Boolean.parseBoolean(System.getProperty(
-                    "chonkcraft.update.check", "true"))) {
+            if (!updatesEnabled()) {
                 return;
             }
             if (!updateChecking.compareAndSet(false, true)) {
@@ -502,16 +600,7 @@ public final class Main {
             try {
                 List<PackLibrary.PackInfo> installedPacks = packs.scan();
                 view.setPacks(installedPacks, state.selectedPack());
-                GameReleaseManager.Installed current = releases.find(state.selectedVersion());
-                if (current == null) {
-                    List<GameReleaseManager.Installed> installed = releases.installed();
-                    current = installed.isEmpty() ? null : installed.getFirst();
-                    if (current != null) {
-                        state.selectVersion(current.version());
-                        state.save();
-                    }
-                }
-                view.setCurrentGame(current);
+                view.setCurrentGame(playableGame(releases, state, bundled));
                 if (view.selectedPack() != null
                         && !view.selectedPack().file().equals(state.selectedPack())) {
                     selectPack(view.selectedPack());
@@ -777,7 +866,7 @@ public final class Main {
 
         private void pruneVersions() {
             try {
-                releases.retainNewest(3, List.of(state.selectedVersion()));
+                pruneLibrary(releases, state);
             } catch (IOException e) {
                 // Cleanup is opportunistic; it must never make a healthy game unavailable.
             }

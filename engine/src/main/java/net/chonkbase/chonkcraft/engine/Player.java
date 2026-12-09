@@ -80,6 +80,32 @@ public final class Player {
     }
 
     /**
+     * The player table of a single-player skirmish, started or loaded.
+     *
+     * <p>{@link #forSoloGame} when the scenario is null or map default, and
+     * {@link #forCustomScenario} otherwise. Starting a skirmish and loading a
+     * skirmish save both ask this one question, so a loaded game sits on the
+     * table it was played on. Loading used to ask {@link #from} instead -- the
+     * campaign rule, under which every person slot after the first is
+     * nobody -- and on a map whose opponents are person slots, which is most
+     * multiplayer maps (Garden of War has seven), every computer opponent came
+     * back as nobody: still holding its units, but no longer an active player,
+     * so its computer player stopped building and banked gold it never spent.
+     * Measured on Garden of War two minutes after loading: the seven
+     * opponents held 7 to 9 units each and up to 2,600 gold, where the same
+     * save loaded on the skirmish table had six of them at 13 to 15 units.
+     *
+     * <p>Campaign saves do not come here: they rebuild the mission, whose own
+     * table is the campaign rule.
+     *
+     * @param scenario the Custom Scenario the game was started from, or null
+     */
+    public static Player[] forSkirmish(PudMap map, CustomScenario scenario) {
+        return scenario == null || scenario.isMapDefault()
+                ? forSoloGame(map) : forCustomScenario(map, scenario);
+    }
+
+    /**
      * The player table for a single-player Custom Scenario.
      *
      * <p>A map-default scenario is exactly {@link #forSoloGame}. Each setting

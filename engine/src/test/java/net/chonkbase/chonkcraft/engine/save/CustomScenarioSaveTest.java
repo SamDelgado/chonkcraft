@@ -107,6 +107,55 @@ class CustomScenarioSaveTest {
                 "the map's table no longer loses the player's race");
     }
 
+    /** Three person slots and a neutral, as a multiplayer map draws them. */
+    private static PudMap multiplayerPud() {
+        PudMap.PlayerType[] slots = new PudMap.PlayerType[PudMap.PLAYER_MAX];
+        java.util.Arrays.fill(slots, PudMap.PlayerType.NOBODY);
+        slots[0] = PudMap.PlayerType.PERSON;
+        slots[1] = PudMap.PlayerType.PERSON;
+        slots[2] = PudMap.PlayerType.PERSON;
+        slots[15] = PudMap.PlayerType.NEUTRAL;
+        PudMap.Race[] races = new PudMap.Race[PudMap.PLAYER_MAX];
+        java.util.Arrays.fill(races, PudMap.Race.ORC);
+        races[15] = PudMap.Race.NEUTRAL;
+        int[] bank = new int[PudMap.PLAYER_MAX];
+        java.util.Arrays.fill(bank, 2000);
+        return new PudMap("three people", PudMap.Tileset.FOREST, 8, 8, new int[64],
+                slots, races, bank, bank, bank, new int[PudMap.PLAYER_MAX], null, null,
+                List.of());
+    }
+
+    @Test
+    @DisplayName("a plain skirmish on a multiplayer map loads with its computer opponents still playing")
+    void aPlainSkirmishSaveKeepsItsComputerOpponents() throws IOException {
+        PudMap map = multiplayerPud();
+        // A skirmish from the map list starts on the solo rule: the first
+        // person plays and the other people become computers.
+        World played = world(Player.forSoloGame(map));
+        assertEquals(2, played.enableAiForComputerPlayers(),
+                "the fixture must start a skirmish against the map's two other people");
+        StringWriter out = new StringWriter();
+        SaveGame.write(played, "three people.pud", null, 0, out);
+        String script = out.toString();
+
+        World loaded = world(Player.forSkirmish(map, LoadGame.customScenario(script)));
+        LoadGame.apply(loaded, script, java.util.Map.of());
+        for (int i = 0; i < Player.MAX; i++) {
+            assertEquals(played.player(i).type(), loaded.player(i).type(),
+                    "slot " + i + " came back as a different kind of player");
+        }
+        assertEquals(2, loaded.enableAiForComputerPlayers(),
+                "a loaded skirmish lost computer opponents it was saved with");
+
+        // The campaign rule the load used to ask: it closes every person slot
+        // after the first, which is what turned these two opponents into
+        // nobody. Kept so the check above is known to tell the two apart.
+        World campaignRule = world(Player.from(map));
+        assertEquals(PudMap.PlayerType.NOBODY, campaignRule.player(1).type(),
+                "the campaign rule no longer closes the second person, so the check above"
+                        + " cannot tell the skirmish table was what restored the opponents");
+    }
+
     @Test
     @DisplayName("a map-default skirmish saves exactly as it did before scenarios")
     void aMapDefaultScenarioWritesThePlainSave() throws IOException {

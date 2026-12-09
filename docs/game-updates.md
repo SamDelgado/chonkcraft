@@ -26,6 +26,18 @@ The launcher itself and its embedded trust keys still ship in a signed native
 installer. OTA updates replace game code, not the signed launcher or bundled
 runtime. A launcher protocol or UI change therefore requires a new DMG.
 
+## Builds with updates turned off
+
+This fork packages private builds with `CHONKCRAFT_UPDATE_CHECK=false` and an
+explicit `CHONKCRAFT_VERSION`, which bakes `-Dchonkcraft.update.check=false`
+into the native launcher. Such a launcher makes no catalog or release-history
+request at start, after a game exits, or from `--update`; shows no release
+history; prunes nothing from the shared version library; and always plays its
+own bundled game, refreshed in the library whenever the bundled bytes differ,
+without changing the `selected.version` an official launcher on the same
+computer keeps in `~/.chonkcraft/launcher.properties`. Pinning the bundled
+game when the switch is off is this fork's own choice.
+
 ## Player-visible release history
 
 The game-code row includes **Release Notes**. After the launcher observes a

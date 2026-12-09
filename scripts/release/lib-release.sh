@@ -133,13 +133,34 @@ release_build_runtime() {
 # fullscreen; without the open it falls soft to an undecorated window. The
 # launcher also builds and verifies graphics packs, so its heap ceiling is
 # larger than the game process it starts.
+#
+# CHONKCRAFT_UPDATE_CHECK=false builds a launcher that never contacts the
+# official update channel and always plays the game it bundles, whatever the
+# shared ~/.chonkcraft/launcher.properties selects. This fork sets it for its
+# private family builds, whose game is not the published one; unset or true
+# keeps the published behaviour.
 release_java_options() {
   local platform="$1"
+  local update_check="${CHONKCRAFT_UPDATE_CHECK:-true}"
+  if [[ "${update_check}" != "true" && "${update_check}" != "false" ]]; then
+    echo "CHONKCRAFT_UPDATE_CHECK must be true or false, not: ${update_check}" >&2
+    return 1
+  fi
   JAVA_OPTIONS=(
     --java-options -Xms256m
     --java-options -Xmx6144m
     --java-options "-Dchonkcraft.version=$(release_version)"
   )
+  if [[ "${update_check}" == "false" ]]; then
+    # The version label names the library directory the bundled game is
+    # copied into and is the multiplayer build identity, so a private build
+    # must not fall back to the default label a published installer used.
+    if [[ -z "${CHONKCRAFT_VERSION:-}" ]]; then
+      echo "CHONKCRAFT_UPDATE_CHECK=false needs an explicit CHONKCRAFT_VERSION." >&2
+      return 1
+    fi
+    JAVA_OPTIONS+=(--java-options -Dchonkcraft.update.check=false)
+  fi
   if [[ "${platform}" == "mac" ]]; then
     JAVA_OPTIONS+=(
       --java-options --add-opens=java.desktop/com.apple.eawt=ALL-UNNAMED

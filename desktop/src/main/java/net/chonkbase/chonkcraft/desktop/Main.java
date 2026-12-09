@@ -1517,12 +1517,14 @@ public final class Main {
                 world = preparedNetworkWorld;
                 placed = world.units().size();
             } else if (savedScript != null) {
+                // The same table the skirmish started on, through the same
+                // call the fresh start below makes. This used to be the
+                // campaign rule, which closed every person slot after the
+                // first, so the computer opponents of most multiplayer maps
+                // came back as nobody and stopped playing.
                 world = new World(
                         GameMap.from(source, data.loadTileset(source.tileset()).tileset()),
-                        scenario != null
-                                ? net.chonkbase.chonkcraft.engine.Player.forCustomScenario(
-                                        source, scenario)
-                                : net.chonkbase.chonkcraft.engine.Player.from(source));
+                        net.chonkbase.chonkcraft.engine.Player.forSkirmish(source, scenario));
                 data.configureWorld(world, source);
                 // The save says what is on the map; the map's own placements
                 // are a starting position this game has long since left.
@@ -1544,10 +1546,7 @@ public final class Main {
                 // changes none of them.
                 world = new World(
                         GameMap.from(source, data.loadTileset(source.tileset()).tileset()),
-                        scenario == null || scenario.isMapDefault()
-                                ? net.chonkbase.chonkcraft.engine.Player.forSoloGame(source)
-                                : net.chonkbase.chonkcraft.engine.Player.forCustomScenario(
-                                        source, scenario));
+                        net.chonkbase.chonkcraft.engine.Player.forSkirmish(source, scenario));
                 data.configureWorld(world, source);
                 placed = data.populate(world, source, scenario);
             }
